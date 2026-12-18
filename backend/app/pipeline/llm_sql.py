@@ -1,12 +1,10 @@
 """
 LLM SQL 생성 — 템플릿이 없는 질문은 Claude 가 SQL 을 작성한다.
 
-중간 단계 구현
-  - 스키마 전체(테이블 7개)를 프롬프트에 넣는 방식
-  - .env 의 LLM_PROVIDER=claude + ANTHROPIC_API_KEY 가 있을 때만 동작 (없으면 템플릿 질문만 처리)
-기말 예정
-  - RAG: 스키마 설명 + 관리자가 등록한 '검증된 정답 쿼리'를 벡터DB 에서 검색해 프롬프트에 넣기
-  - 실패 시 오류 메시지를 넣고 1회 자동 재생성
+  - 프롬프트의 스키마 부분은 RAG 검색 결과(관련 테이블·JOIN 조건·지표 정의·검증된 예시 SQL)만 넣는다
+    (pipeline/rag.py). 검색 결과가 없을 때만 스키마 전체를 넣는다.
+  - SQL 검증이나 실행에서 실패하면 runner 가 오류 내용을 feedback 으로 넘겨 1회 다시 생성한다.
+  - .env 의 LLM_PROVIDER=claude + ANTHROPIC_API_KEY 가 있을 때만 동작 (없으면 템플릿·정답 쿼리만 처리)
 """
 from __future__ import annotations
 
@@ -18,6 +16,7 @@ from datetime import date
 from app.config import settings
 from app.database.schema_info import schema_prompt_text
 from app.pipeline.date_parser import DateRange
+from app.pipeline.rag import RagContext
 
 SYSTEM_PROMPT = """너는 웹소설 플랫폼 데이터 분석용 SQLite SQL 을 작성하는 도우미다.
 사용자의 한국어 질문을 아래 스키마에 맞는 SQLite SELECT 문 하나로 바꾼다.
@@ -58,7 +57,8 @@ def extract_sql(text: str) -> str | None:
     return stripped if stripped.upper().startswith(("SELECT", "WITH")) else None
 
 
-def build_user_prompt(question: str, country: str, dr: DateRange | None, today: date) -> str:
+def build_user_prompt(question: str, country: str, dr: DateRange | None, today: date,
+                      rag: RagContext | None = None, feedback: dict | None = None) -> str:
     country_line = (
         f"선택 국가: {country} → 국가 컬럼이 있는 테이블은 country = '{country}' 조건을 반드시 넣는다."
         if country != "ALL" else "선택 국가: 전체 (국가 조건 없음)"
@@ -67,14 +67,22 @@ def build_user_prompt(question: str, country: str, dr: DateRange | None, today: 
         f"코드가 해석한 기간: {dr.label} = {dr.start} ~ {dr.end} (이 기간을 그대로 사용)"
         if dr else "코드가 해석한 기간: 없음 (질문에 기간이 없으면 전체 기간)"
     )
-    return (
-        f"## 스키마\n{schema_prompt_text()}\n\n"
+    schema = rag.prompt_text if rag and rag.tables else f"## 스키마\n{schema_prompt_text()}"
+    prompt = (
+        f"{schema}\n\n"
         f"## 조건\n오늘 날짜: {today.isoformat()}\n{country_line}\n{period_line}\n\n"
         f"## 질문\n{question}"
     )
+    if feedback:
+        prompt += (
+            "\n\n## 이전 시도가 실패함 — 아래 오류를 고친 SQL 을 다시 작성\n"
+            f"이전 SQL:\n```sql\n{feedback['sql']}\n```\n오류: {feedback['error']}"
+        )
+    return prompt
 
 
-def generate_sql(question: str, country: str, dr: DateRange | None, today: date | None = None) -> LLMSQLResult:
+def generate_sql(question: str, country: str, dr: DateRange | None, today: date | None = None,
+                 rag: RagContext | None = None, feedback: dict | None = None) -> LLMSQLResult:
     model = settings.llm_model
     if not settings.llm_enabled:
         return LLMSQLResult(None, "LLM 미연결 (LLM_PROVIDER=claude 와 ANTHROPIC_API_KEY 설정 필요)", 0, model)
@@ -88,7 +96,8 @@ def generate_sql(question: str, country: str, dr: DateRange | None, today: date 
             model=model,
             max_tokens=16000,
             system=SYSTEM_PROMPT,
-            messages=[{"role": "user", "content": build_user_prompt(question, country, dr, today or date.today())}],
+            messages=[{"role": "user", "content": build_user_prompt(question, country, dr, today or date.today(),
+                                                                    rag, feedback)}],
             output_config={"effort": settings.llm_effort},
             # 안전 분류기가 요청을 거절하면 서버가 대체 모델로 자동 재시도
             betas=["server-side-fallback-2026-07-01"],
