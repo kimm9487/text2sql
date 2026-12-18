@@ -1,4 +1,5 @@
 import { Fragment, useEffect, useState, type ReactNode } from 'react'
+import { csvFileName, downloadCsv } from '../../lib/csv'
 import { COUNTRY_LABEL, formatValue } from '../../lib/format'
 import type { ChatMessage, QueryResponse } from '../../types'
 import ChartView from './ChartView'
@@ -35,7 +36,20 @@ function defaultTab(r: QueryResponse): Tab {
   return 'steps'
 }
 
-export default function ResultsPanel({ message }: { message: ChatMessage | null }) {
+function sourceLabel(r: QueryResponse): string {
+  if (r.sql_source === 'template') return `결정적 템플릿 (${r.template?.name})`
+  if (r.sql_source === 'verified') return `검증된 정답 쿼리 재사용 — '${r.verified?.question}' (유사도 ${r.verified?.similarity})`
+  const calls = r.llm?.calls && r.llm.calls > 1 ? `, ${r.llm.calls}회 호출` : ''
+  return `LLM 생성 (${r.llm?.model}, ${r.llm?.latency_ms.toLocaleString()}ms${calls})`
+}
+
+interface Props {
+  message: ChatMessage | null
+  onAsk: (q: string) => void
+  busy: boolean
+}
+
+export default function ResultsPanel({ message, onAsk, busy }: Props) {
   const r = message?.response
   const [tab, setTab] = useState<Tab>('result')
   const [copied, setCopied] = useState(false)
@@ -88,13 +102,22 @@ export default function ResultsPanel({ message }: { message: ChatMessage | null 
           <span className="badge">{COUNTRY_LABEL[r.country] ?? r.country}</span>
           {r.date_range && <span className="badge">{r.date_range.label} ({r.date_range.start} ~ {r.date_range.end})</span>}
           {r.sql_source === 'template' && <span className="badge">템플릿 · {r.template?.title}</span>}
+          {r.sql_source === 'verified' && <span className="badge badge-success">정답 쿼리 재사용</span>}
           {r.sql_source === 'llm' && <span className="badge badge-accent">LLM · {r.llm?.model}</span>}
+          {r.rag && <span className="badge" title={`프롬프트 스키마 ${r.rag.prompt_chars.toLocaleString()}자 / 전체 ${r.rag.full_schema_chars.toLocaleString()}자`}>RAG · 테이블 {r.rag.tables.length}개</span>}
+          {r.retried && <span className="badge badge-warning">1회 재생성</span>}
           {r.status === 'success' && <span className="badge badge-success">{r.row_count.toLocaleString()}행</span>}
           {r.masked_count > 0 && <span className="badge badge-warning">개인정보 {r.masked_count}건 마스킹</span>}
           <span className="badge">{r.elapsed_ms.toLocaleString()}ms</span>
           <span className="results-actions">
-            <button className="btn btn-sm" disabled title="기말 구현 예정">CSV 다운로드</button>
-            <button className="btn btn-sm" disabled title="기말 구현 예정">리포트 공유</button>
+            <button
+              className="btn btn-sm"
+              disabled={r.status !== 'success' || r.rows.length === 0}
+              title="화면에 보이는 값(마스킹 적용) 그대로 저장"
+              onClick={() => downloadCsv(csvFileName(r.question), r.columns, r.rows)}
+            >
+              CSV 다운로드
+            </button>
           </span>
         </div>
         <div className="tabs" role="tablist">
@@ -124,12 +147,22 @@ export default function ResultsPanel({ message }: { message: ChatMessage | null 
                 ))}
               </div>
             )}
+            {r.insights.length > 0 && (
+              <div className="insight-box">
+                <div className="insight-title">결과 요약 <span className="muted">숫자는 코드가 직접 계산</span></div>
+                <ul>{r.insights.map(t => <li key={t}>{t}</li>)}</ul>
+              </div>
+            )}
             {r.rows.length > 0 && <ResultTable columns={r.columns} rows={r.rows} />}
             {r.warnings.length > 0 && <p className="muted" style={{ fontSize: 12, marginTop: 10 }}>참고: {r.warnings.join(' / ')}</p>}
-            <div className="placeholder-box" style={{ marginTop: 16 }}>
-              <span className="badge badge-todo">기말 구현 예정</span>{' '}
-              AI 인사이트 — 숫자는 코드가 계산하고, LLM 은 결과 해석 문장과 후속 질문 추천만 작성하도록 붙일 예정
-            </div>
+            {r.followups.length > 0 && (
+              <div className="followups">
+                <span className="muted">이어서 물어보기</span>
+                {r.followups.map(q => (
+                  <button key={q} className="followup-chip" disabled={busy} onClick={() => onAsk(q)}>{q}</button>
+                ))}
+              </div>
+            )}
           </>
         )}
 
@@ -143,7 +176,25 @@ export default function ResultsPanel({ message }: { message: ChatMessage | null 
             <pre className="sql-box">{highlightSql(r.sql)}</pre>
             <dl className="kv">
               <dt>생성 방식</dt>
-              <dd>{r.sql_source === 'template' ? `결정적 템플릿 (${r.template?.name})` : `LLM 생성 (${r.llm?.model}, ${r.llm?.latency_ms.toLocaleString()}ms)`}</dd>
+              <dd>{sourceLabel(r)}</dd>
+              {r.rag && (
+                <>
+                  <dt>RAG 테이블</dt>
+                  <dd>
+                    {r.rag.tables.join(', ')}
+                    {r.rag.added_tables.length > 0 && <span className="muted"> (JOIN 경로로 추가: {r.rag.added_tables.join(', ')})</span>}
+                  </dd>
+                  {r.rag.examples.length > 0 && (
+                    <>
+                      <dt>참고한 정답 쿼리</dt>
+                      <dd>{r.rag.examples.map(e => `${e.question} (${e.score})`).join(' · ')}</dd>
+                    </>
+                  )}
+                  <dt>프롬프트 스키마</dt>
+                  <dd>{r.rag.prompt_chars.toLocaleString()}자 (전체 스키마 {r.rag.full_schema_chars.toLocaleString()}자)</dd>
+                </>
+              )}
+              {r.retried && (<><dt>재생성</dt><dd>첫 SQL 이 검증·실행에서 실패해 오류를 넣고 1회 다시 생성함</dd></>)}
               {r.template?.notes.map(n => (
                 <Fragment key={n}><dt>지표 기준</dt><dd>{n}</dd></Fragment>
               ))}

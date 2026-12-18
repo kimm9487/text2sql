@@ -6,6 +6,19 @@ export interface User {
   name: string
   department: string
   role: 'employee' | 'admin'
+  email?: string | null
+  status?: AccountStatus
+}
+
+export type AccountStatus = 'pending' | 'active' | 'rejected' | 'locked'
+
+export interface AdminUser extends User {
+  status: AccountStatus
+  failed_count: number
+  locked_at: string | null
+  created_at: string
+  reviewed_by: string | null
+  reviewed_at: string | null
 }
 
 export type Row = Record<string, string | number | null>
@@ -37,7 +50,7 @@ export interface QueryResponse {
   intent: 'sql' | 'chat' | 'weather' | null
   status: 'success' | 'blocked' | 'error' | 'chat'
   message: string | null
-  sql_source: 'template' | 'llm' | null
+  sql_source: 'template' | 'verified' | 'llm' | null
   template: { name: string; title: string; notes: string[] } | null
   date_range: { start: string; end: string; label: string } | null
   sql: string | null
@@ -49,9 +62,24 @@ export interface QueryResponse {
   summary: SummaryCard[]
   masked_count: number
   warnings: string[]
-  llm: { model: string; latency_ms: number; input_tokens: number; output_tokens: number } | null
+  llm: { model: string; latency_ms: number; input_tokens: number; output_tokens: number; calls: number } | null
+  rag: RagInfo | null
+  verified: { id: number; question: string; similarity: number } | null
+  retried: boolean
+  insights: string[]
+  followups: string[]
   steps: Step[]
   elapsed_ms: number
+  history_id?: number
+}
+
+export interface RagInfo {
+  tables: string[]
+  added_tables: string[]
+  metrics: string[]
+  examples: { id: number; question: string; score: number }[]
+  prompt_chars: number
+  full_schema_chars: number
 }
 
 export interface ChatMessage {
@@ -59,8 +87,36 @@ export interface ChatMessage {
   question: string
   country: Country
   loading: boolean
+  ts?: number
   response?: QueryResponse
   error?: string
+}
+
+export interface HistoryItem {
+  id: number
+  created_at: string
+  question: string
+  country: Country
+  response: QueryResponse
+}
+
+export interface VerifiedQuery {
+  id: number
+  question: string
+  sql: string
+  country: Country
+  note: string | null
+  created_by: string
+  created_at: string
+}
+
+export interface AuditVerify {
+  ok: boolean
+  checked: number
+  total: number
+  broken_id: number | null
+  reason: string | null
+  last_hash: string | null
 }
 
 export interface QueryLog {
@@ -76,6 +132,8 @@ export interface QueryLog {
   sql: string | null
   row_count: number | null
   elapsed_ms: number | null
+  prev_hash: string | null
+  hash: string | null
 }
 
 export interface LogStats {
@@ -84,8 +142,11 @@ export interface LogStats {
   blocked: number
   error: number
   template: number
+  verified: number
   llm: number
   today: number
+  pending_users: number
+  locked_users: number
 }
 
 export interface SchemaTable {
