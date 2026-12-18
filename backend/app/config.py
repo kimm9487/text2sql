@@ -24,7 +24,7 @@ class Settings(BaseSettings):
     jwt_secret_key: str = "local-dev-secret-key-change-me-in-dotenv"  # 시연용 기본값, .env 에서 교체
     jwt_expire_minutes: int = 120
 
-    # LLM — none 이면 템플릿 질문만 처리 (중간 단계 기본값)
+    # LLM — none 이면 템플릿·검증된 정답 쿼리로 답할 수 있는 질문만 처리 (기본값)
     llm_provider: str = "none"          # none | claude
     llm_model: str = "claude-opus-5-5"
     llm_effort: str = "medium"
