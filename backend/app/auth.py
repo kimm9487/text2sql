@@ -1,8 +1,9 @@
 """
 JWT 인증.
 
-중간 단계: 데모 계정 로그인 + 역할(직원/관리자) 구분까지 구현.
-기말 예정: 가입 신청 → 관리자 승인, 로그인 10회 실패 시 계정 잠금.
+- 로그인 성공 시 JWT 발급, 역할(직원/관리자) 구분
+- 가입 신청 → 관리자 승인, 비밀번호 10회 실패 잠금은 app_db.login 에서 처리
+- 토큰이 살아 있어도 계정이 잠기거나 승인 취소되면 다음 요청부터 막는다
 """
 from __future__ import annotations
 
@@ -43,6 +44,8 @@ def get_current_user(credentials: HTTPAuthorizationCredentials | None = Depends(
     user = app_db.get_user(int(payload["sub"]))
     if not user:
         raise HTTPException(status.HTTP_401_UNAUTHORIZED, "존재하지 않는 계정입니다")
+    if user["status"] != "active":
+        raise HTTPException(status.HTTP_401_UNAUTHORIZED, "사용할 수 없는 계정입니다 (잠김 또는 승인 전)")
     return user
 
 
