@@ -8,6 +8,7 @@ RAG 검색 평가 — 템플릿에 없는 질문 30개에 대해 '필요한 테�
   - 정답 포함률: 질문에 필요한 테이블이 검색 결과(상위 3개 중 유사도 기준 통과 + JOIN 경로 보완)에 전부 들어간 비율
   - 1순위 적중률: 검색 1순위 테이블이 필요한 테이블 중 하나인 비율
   - 프롬프트 길이: 스키마 전체 대비 RAG 결과 글자 수
+  - 불필요 포함: 필요 없는 테이블이 하나라도 섞인 질문 수 (낮을수록 좋음, 정밀도 대신 보는 값)
 정답 쿼리 예시는 평가에서 빼고(스키마·지표 문서만) 검색 자체의 성능만 본다.
 ※ 유사도 기준(TABLE_MIN_REL)도 이 30개로 정했기 때문에 실제 성능보다 좋게 나올 수 있다.
 """
@@ -58,7 +59,7 @@ CASES: list[tuple[str, set[str]]] = [
 
 def evaluate(mode: str) -> dict:
     index = rag.HybridIndex(rag.schema_docs() + rag.metric_docs())
-    full, top1, chars, misses = 0, 0, 0, []
+    full, top1, chars, extra, misses = 0, 0, 0, 0, []
     for q, need in CASES:
         picked, tables = rag.select_tables(index, q, mode)
         if need <= set(tables):
@@ -67,18 +68,22 @@ def evaluate(mode: str) -> dict:
             misses.append((q, sorted(need - set(tables))))
         if picked and picked[0] in need:
             top1 += 1
+        if set(tables) - need:
+            extra += 1
         chars += sum(len(rag.table_prompt(t)) for t in tables)
     n = len(CASES)
-    return {"mode": mode, "recall": full / n, "top1": top1 / n, "avg_chars": chars / n, "misses": misses}
+    return {"mode": mode, "recall": full / n, "top1": top1 / n, "avg_chars": chars / n, "extra": extra,
+            "misses": misses}
 
 
 def main() -> None:
     full_chars = len(schema_prompt_text())
     print(f"평가 질문 {len(CASES)}개, 스키마 전체 {full_chars:,}자\n")
-    print(f"{'방식':<8} {'정답 포함률':>10} {'1순위 적중':>10} {'평균 스키마 글자':>14}")
+    print(f"{'방식':<8} {'정답 포함률':>10} {'1순위 적중':>10} {'평균 스키마 글자':>14} {'불필요 포함':>10}")
     for mode in ("vector", "bm25", "hybrid"):
         r = evaluate(mode)
-        print(f"{mode:<8} {r['recall']:>10.0%} {r['top1']:>10.0%} {r['avg_chars']:>10,.0f}자 ({r['avg_chars'] / full_chars:.0%})")
+        print(f"{mode:<8} {r['recall']:>10.0%} {r['top1']:>10.0%} {r['avg_chars']:>10,.0f}자 ({r['avg_chars'] / full_chars:.0%})"
+              f" {r['extra']:>6}/{len(CASES)}")
         for q, miss in r["misses"]:
             print(f"   놓침: {q} → {', '.join(miss)}")
 
