@@ -17,7 +17,6 @@ export default function Header({ user, onLogout, children }: Props) {
         <span className="brand-mark">SQL</span>
         <span>Text2SQL</span>
       </button>
-      <span className="badge badge-warning">중간 시연 버전</span>
       <div className="header-spacer" />
       {children}
       <span className="header-user">

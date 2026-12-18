@@ -22,7 +22,8 @@ function botText(m: ChatMessage): string {
   const r = m.response
   if (!r) return ''
   if (r.status === 'success') {
-    const source = r.sql_source === 'template' ? `템플릿(${r.template?.title})` : 'LLM'
+    const source = r.sql_source === 'template' ? `템플릿(${r.template?.title})`
+      : r.sql_source === 'verified' ? '검증된 정답 쿼리' : 'LLM'
     const period = r.date_range ? ` · ${r.date_range.label}` : ''
     return `${source}로 SQL 을 만들어 ${r.row_count.toLocaleString()}행을 조회했습니다${period}. 오른쪽에서 결과를 확인하세요.`
   }
@@ -61,7 +62,7 @@ export default function MessageList({ messages, selectedId, examples, onSelect, 
           <div className="msg-user">
             <div>
               <div className="bubble">{m.question}</div>
-              <div className="meta">{COUNTRY_LABEL[m.country]} · {formatTime(m.id)}</div>
+              <div className="meta">{COUNTRY_LABEL[m.country]} · {formatTime(m.ts ?? m.id)}</div>
             </div>
           </div>
           <div className={`msg-bot ${selectedId === m.id ? 'selected' : ''}`} onClick={() => onSelect(m.id)}>
@@ -75,6 +76,7 @@ export default function MessageList({ messages, selectedId, examples, onSelect, 
                     {m.response ? statusBadge(m.response) : <span className="badge badge-danger">오류</span>}
                     {m.response?.sql_source === 'llm' && <span className="badge badge-accent">LLM</span>}
                     {m.response?.sql_source === 'template' && <span className="badge">템플릿</span>}
+                    {m.response?.sql_source === 'verified' && <span className="badge badge-success">정답 쿼리</span>}
                   </div>
                   <div className="bot-text">{botText(m)}</div>
                 </>

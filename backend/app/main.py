@@ -34,7 +34,7 @@ async def lifespan(_: FastAPI):
     yield
 
 
-app = FastAPI(title="Text2SQL (캡스톤디자인 중간 시연)", version="0.5.0", lifespan=lifespan)
+app = FastAPI(title="Text2SQL (캡스톤디자인 기말)", version="1.0.0", lifespan=lifespan)
 
 # 개발 중 Vite dev server(5173)에서 호출할 수 있게
 app.add_middleware(

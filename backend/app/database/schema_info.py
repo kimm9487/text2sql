@@ -6,8 +6,7 @@
 - SQL 검증기의 테이블 화이트리스트
 세 곳이 이 파일 하나를 기준으로 쓴다.
 
-※ 지금은 테이블이 7개라 프롬프트에 전부 넣지만, 기말에는 스키마 설명·정답 쿼리를
-  벡터DB 에 넣고 질문과 관련된 것만 검색(RAG)해서 넣는 방식으로 바꿀 예정.
+※ LLM 프롬프트에는 전체가 아니라 RAG 검색(pipeline/rag.py)으로 고른 테이블 설명만 들어간다.
 """
 from __future__ import annotations
 
@@ -59,9 +58,9 @@ TABLES: dict[str, dict] = {
             "phone": "전화번호 (개인정보)",
             "password_hash": "비밀번호 해시 (조회 금지 — 검증기가 차단)",
             "country": "국가 (KR/JP/TW)",
-            "gender": "성별 (M/F)",
+            "gender": "성별 (M=남성, F=여성)",
             "birth_year": "출생연도",
-            "signup_channel": "가입 경로 (organic/google/kakao/line/apple/ad)",
+            "signup_channel": "가입 경로 (organic=직접 가입, google=구글, kakao=카카오, line=라인, apple=애플, ad=광고)",
             "status": "상태 (active=활성, dormant=휴면, withdrawn=탈퇴)",
             "joined_at": "가입일시 (DATETIME)",
             "last_login_at": "마지막 로그인 일시",
@@ -102,7 +101,7 @@ TABLES: dict[str, dict] = {
             "log_id": "로그 ID (PK)",
             "member_id": "회원 ID (members.member_id)",
             "country": "국가 (KR/JP/TW)",
-            "device": "기기 (android/ios/web)",
+            "device": "기기 (android=안드로이드, ios=아이폰·아이패드, web=웹·PC)",
             "login_at": "로그인 일시 (DATETIME)",
         },
     },
