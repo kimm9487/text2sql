@@ -19,7 +19,7 @@ def test_template_question_end_to_end():
     assert r["sql_source"] == "template"
     assert {row["국가"] for row in r["rows"]} == {"KR", "JP", "TW"}
     assert [s["key"] for s in r["steps"]] == [
-        "filter", "intent", "period", "generate", "validate", "execute", "mask", "chart"]
+        "filter", "intent", "period", "retrieve", "generate", "validate", "execute", "mask", "chart"]
     assert r["chart"]["type"] == "bar"
 
 
@@ -68,29 +68,29 @@ def test_member_list_is_masked():
 
 def test_non_template_without_llm_returns_guide(monkeypatch):
     monkeypatch.setattr(llm_sql.settings, "llm_provider", "none")
-    r = _run("결제수단별 매출")
+    r = _run("지난달 결제수단별 매출")  # 기간이 있어서 정답 쿼리 재사용 안 됨 → LLM 필요
     assert r["status"] == "error"
     assert "LLM" in r["message"]
 
 
 def test_llm_sql_is_validated(monkeypatch):
     # LLM 이 위험한 SQL 을 내도 검증기에서 막힌다
-    def fake_generate(question, country, dr, today=None):
+    def fake_generate(question, country, dr, today=None, **kw):
         return llm_sql.LLMSQLResult("SELECT name, password_hash FROM members", None, 10, "fake-model")
     monkeypatch.setattr(llm_sql, "generate_sql", fake_generate)
-    r = _run("결제수단별 매출")
+    r = _run("지난달 결제수단별 매출")
     assert r["sql_source"] == "llm"
     assert r["status"] == "blocked"
     assert any(s["key"] == "validate" and s["status"] == "blocked" for s in r["steps"])
 
 
 def test_llm_sql_success_path(monkeypatch):
-    def fake_generate(question, country, dr, today=None):
+    def fake_generate(question, country, dr, today=None, **kw):
         sql = ("SELECT p.method AS 결제수단, SUM(p.amount) AS 매출 FROM payments p "
                "WHERE p.status = 'paid' GROUP BY p.method ORDER BY 매출 DESC")
         return llm_sql.LLMSQLResult(sql, None, 10, "fake-model")
     monkeypatch.setattr(llm_sql, "generate_sql", fake_generate)
-    r = _run("결제수단별 매출")
+    r = _run("휴대폰 결제수단만 매출 합계")
     assert r["status"] == "success" and r["sql_source"] == "llm"
     assert r["sql"].rstrip().endswith("LIMIT 1000")
     assert r["row_count"] == 4
@@ -131,3 +131,62 @@ def test_masking_functions():
     rows, n = mask_rows([{"이름": "강민준", "업체명": "가람 스튜디오", "name": "Lee Yu"}])
     assert rows == [{"이름": "강*준", "업체명": "가람 스튜디오", "name": "L****u"}]
     assert n == 2
+
+
+# ── 정답 쿼리 재사용 · RAG · 1회 재생성 · 인사이트 ──────────────────────
+
+def test_verified_query_reused_without_llm(monkeypatch):
+    monkeypatch.setattr(llm_sql.settings, "llm_provider", "none")
+    r = _run("결제수단별 매출 알려줘")
+    assert r["status"] == "success" and r["sql_source"] == "verified"
+    assert r["verified"]["question"] == "결제수단별 매출"
+    assert r["rag"]["tables"][0] == "payments"
+    assert r["row_count"] == 4
+
+
+def test_llm_receives_rag_context(monkeypatch):
+    seen = {}
+
+    def fake_generate(question, country, dr, today=None, rag=None, feedback=None):
+        seen["rag"] = rag
+        return llm_sql.LLMSQLResult("SELECT COUNT(*) AS 건수 FROM payments p WHERE p.method = 'card'", None, 5, "fake")
+    monkeypatch.setattr(llm_sql, "generate_sql", fake_generate)
+    r = _run("지난달 카드 결제수단 건수")
+    assert r["status"] == "success"
+    assert "payments" in seen["rag"].tables
+    assert r["rag"]["prompt_chars"] > 0
+
+
+def test_llm_retry_once_after_execution_error(monkeypatch):
+    calls = []
+
+    def fake_generate(question, country, dr, today=None, rag=None, feedback=None):
+        calls.append(feedback)
+        if feedback is None:
+            return llm_sql.LLMSQLResult("SELECT p.pay_method AS 결제수단 FROM payments p", None, 5, "fake")
+        return llm_sql.LLMSQLResult("SELECT p.method AS 결제수단, COUNT(*) AS 건수 FROM payments p GROUP BY p.method",
+                                    None, 5, "fake")
+    monkeypatch.setattr(llm_sql, "generate_sql", fake_generate)
+    r = _run("지난달 결제수단별 건수")
+    assert r["status"] == "success" and r["retried"] is True
+    assert len(calls) == 2 and "pay_method" in calls[1]["error"]
+    keys = [s["key"] for s in r["steps"]]
+    assert keys.count("validate") == 2 and "regenerate" in keys
+    assert r["llm"]["calls"] == 2
+
+
+def test_llm_retry_only_once(monkeypatch):
+    calls = []
+
+    def fake_generate(question, country, dr, today=None, rag=None, feedback=None):
+        calls.append(feedback)
+        return llm_sql.LLMSQLResult("SELECT name, password_hash FROM members", None, 5, "fake")
+    monkeypatch.setattr(llm_sql, "generate_sql", fake_generate)
+    r = _run("지난달 결제수단별 건수")
+    assert r["status"] == "blocked" and len(calls) == 2
+
+
+def test_insights_and_followups_on_template_result():
+    r = _run("지난달 국가별 매출")
+    assert r["insights"] and "1위" in r["insights"][0]
+    assert r["followups"] and all("지난달" in q or "최근" in q for q in r["followups"])
